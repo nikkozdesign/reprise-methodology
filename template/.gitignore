@@ -1,0 +1,8 @@
+*.m4a
+*.wav
+*.mp3
+*.mp4
+transcripts/
+inputs/
+.DS_Store
+.claude/settings.local.json

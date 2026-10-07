@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Reprise — sets up the project structure, v3
+#
+# Usage:  reprise-init <project-name>   creates a new folder
+#         reprise-init .                sets up the current folder
+#
+# Templates live in template/ next to this script.
+#
+# Works on macOS, Linux, and Git Bash / WSL on Windows.
+# For Windows without bash, use reprise-init.cmd (it calls reprise-init-win.ps1).
+
+set -e
+
+# Follow symlinks to the real file. Not readlink -f:
+# older macOS doesn't have it.
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *)  SELF="$(dirname "$SELF")/$LINK" ;;
+  esac
+done
+TEMPLATE="$(cd "$(dirname "$SELF")" && pwd)/template"
+
+if [ ! -d "$TEMPLATE" ]; then
+  echo "Template not found: $TEMPLATE"
+  exit 1
+fi
+
+PROJECT="${1:-}"
+if [ -z "$PROJECT" ]; then
+  echo "Give a project name:  reprise-init my-project"
+  echo "Or a dot to set up the current folder:  reprise-init ."
+  exit 1
+fi
+
+if [ "$PROJECT" = "." ]; then
+  PROJECT=$(basename "$PWD")
+else
+  mkdir -p "$PROJECT"
+  cd "$PROJECT"
+fi
+
+for f in log.md findings.md frame.md CLAUDE.md; do
+  if [ -e "$f" ]; then
+    echo "$f already exists here. Stopping so nothing gets overwritten."
+    exit 1
+  fi
+done
+
+cp -R "$TEMPLATE"/. .
+mkdir -p transcripts inputs archive
+
+# No sed -i: BSD sed (macOS) and GNU sed (Linux) spell it differently.
+# Escape sed's special characters so names like "a/b" or "R&D" don't break the substitution.
+NAME=$(printf '%s' "$PROJECT" | sed 's/[\/&]/\\&/g')
+for f in CLAUDE.md AGENTS.md; do
+  sed "s/__PROJECT__/$NAME/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+done
+
+if [ ! -d .git ]; then
+  if command -v git >/dev/null 2>&1; then
+    git init -q
+  else
+    echo "git not found, so no repository was created. Install git and run  git init."
+  fi
+fi
+
+echo ""
+echo "Done: $(pwd)"
+echo ""
+echo "  1. CLAUDE.md — who's who and what you already know"
+echo "  2. frame.md — deadline, what was sold, assumptions"
+echo "  3. run  claude  in this folder"
+echo ""
+echo "Then just talk: \"here's the transcript\", \"we decided...\", \"that's it for today\"."
+echo "Commits are yours."
+echo ""

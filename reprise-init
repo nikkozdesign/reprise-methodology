@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Reprise — sets up the project structure, v3
+# Reprise — sets up the project structure, v4
 #
-# Usage:  reprise-init <project-name>   creates a new folder
-#         reprise-init .                sets up the current folder
+# Usage:  reprise-init <project-name>          creates a new folder
+#         reprise-init .                       sets up the current folder
+#         reprise-init <name or .> --figma     the same, with the Figma pack
+#         reprise-init . --figma               in a project that already runs on Reprise:
+#                                              adds the pack and touches nothing else
 #
-# Templates live in template/ next to this script.
+# Templates live in template/ next to this script, packs in packs/<name>/.
+# Any folder in packs/ is a flag: packs/figma is --figma.
 #
 # Works on macOS, Linux, and Git Bash / WSL on Windows.
 # For Windows without bash, use reprise-init.cmd (it calls reprise-init-win.ps1).
@@ -21,17 +25,42 @@ while [ -L "$SELF" ]; do
     *)  SELF="$(dirname "$SELF")/$LINK" ;;
   esac
 done
-TEMPLATE="$(cd "$(dirname "$SELF")" && pwd)/template"
+ROOT="$(cd "$(dirname "$SELF")" && pwd)"
+TEMPLATE="$ROOT/template"
+PACKS="$ROOT/packs"
 
 if [ ! -d "$TEMPLATE" ]; then
   echo "Template not found: $TEMPLATE"
   exit 1
 fi
 
-PROJECT="${1:-}"
+PROJECT=""
+PACK_LIST=""
+for ARG in "$@"; do
+  case "$ARG" in
+    -*)
+      PACK="${ARG#-}"; PACK="${PACK#-}"
+      if [ -z "$PACK" ] || [ ! -d "$PACKS/$PACK/files" ]; then
+        echo "Unknown option: $ARG"
+        echo "Packs available: $(ls "$PACKS" 2>/dev/null | sed 's/^/--/' | tr '\n' ' ')"
+        exit 1
+      fi
+      PACK_LIST="$PACK_LIST $PACK"
+      ;;
+    *)
+      if [ -n "$PROJECT" ]; then
+        echo "One project at a time: $PROJECT or $ARG?"
+        exit 1
+      fi
+      PROJECT="$ARG"
+      ;;
+  esac
+done
+
 if [ -z "$PROJECT" ]; then
   echo "Give a project name:  reprise-init my-project"
   echo "Or a dot to set up the current folder:  reprise-init ."
+  echo "Add --figma for the Figma pack."
   exit 1
 fi
 
@@ -42,15 +71,81 @@ else
   cd "$PROJECT"
 fi
 
-for f in log.md findings.md frame.md CLAUDE.md; do
-  if [ -e "$f" ]; then
-    echo "$f already exists here. Stopping so nothing gets overwritten."
-    exit 1
+# Copies a pack's files into the current folder. A file that already exists is kept.
+install_pack() {
+  SRC="$PACKS/$1/files"
+  (cd "$SRC" && find . -type f) | while IFS= read -r F; do
+    F="${F#./}"
+    if [ -e "$F" ]; then
+      if [ -n "$2" ]; then echo "  kept     $F (already exists)"; fi
+    else
+      mkdir -p "$(dirname "$F")"
+      cp "$SRC/$F" "$F"
+      if [ -n "$2" ]; then echo "  added    $F"; fi
+    fi
+  done
+}
+
+# Rows for "Rules by task" in CLAUDE.md from the chosen packs.
+pack_rows() {
+  for P in $PACK_LIST; do
+    if [ -f "$PACKS/$P/rules-by-task.md" ]; then cat "$PACKS/$P/rules-by-task.md"; fi
+  done
+}
+
+# Every version of Reprise has log.md and findings.md.
+IS_REPRISE=""
+if [ -e log.md ] && [ -e findings.md ]; then IS_REPRISE=1; fi
+
+# A project that already runs on Reprise: add the packs and nothing else.
+if [ -n "$IS_REPRISE" ] && [ -n "$PACK_LIST" ]; then
+  echo ""
+  for P in $PACK_LIST; do
+    echo "Pack $P:"
+    install_pack "$P" verbose
+  done
+  echo ""
+  if grep -q '^## Rules by task' CLAUDE.md 2>/dev/null; then
+    echo "Add these rows to the \"Rules by task\" table in CLAUDE.md:"
+    echo ""
+  else
+    echo "CLAUDE.md has no \"Rules by task\" section: the project started before v4."
+    echo "Add the section with these rows:"
+    echo ""
+    echo "## Rules by task"
+    echo ""
+    echo "| before you… | read |"
+    echo "|---|---|"
   fi
+  pack_rows
+  echo ""
+  echo "Nothing else was changed. Commits are yours."
+  echo ""
+  exit 0
+fi
+
+# A new project. These four carry the project's content or context: if any exists, stop.
+# Other files with the template's names (AGENTS.md, .gitignore, todo.md...) are replaced on purpose.
+EXISTING=""
+for f in log.md findings.md frame.md CLAUDE.md; do
+  if [ -e "$f" ]; then EXISTING="$EXISTING $f"; fi
 done
+if [ -n "$EXISTING" ]; then
+  echo "Already here:$EXISTING"
+  echo "Stopping so nothing gets overwritten."
+  if [ -n "$IS_REPRISE" ]; then
+    echo "This is already a Reprise project. To add a pack to it:  reprise-init . --figma"
+  else
+    echo "Move them aside and run reprise-init again."
+  fi
+  exit 1
+fi
 
 cp -R "$TEMPLATE"/. .
-mkdir -p transcripts inputs archive
+mkdir -p transcripts inputs archive recaps
+for P in $PACK_LIST; do
+  install_pack "$P"
+done
 
 # No sed -i: BSD sed (macOS) and GNU sed (Linux) spell it differently.
 # Escape sed's special characters so names like "a/b" or "R&D" don't break the substitution.
@@ -58,6 +153,13 @@ NAME=$(printf '%s' "$PROJECT" | sed 's/[\/&]/\\&/g')
 for f in CLAUDE.md AGENTS.md; do
   sed "s/__PROJECT__/$NAME/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done
+
+# The packs' rows go in place of the __PACK_RULES__ line; without packs the line just goes.
+pack_rows > .reprise-rows.tmp
+awk '{ line = $0; sub(/\r$/, "", line)
+       if (line == "__PACK_RULES__") { while ((getline row < ".reprise-rows.tmp") > 0) print row; next }
+       print }' CLAUDE.md > CLAUDE.md.tmp && mv CLAUDE.md.tmp CLAUDE.md
+rm -f .reprise-rows.tmp
 
 if [ ! -d .git ]; then
   if command -v git >/dev/null 2>&1; then
@@ -71,9 +173,12 @@ echo ""
 echo "Done: $(pwd)"
 echo ""
 echo "  1. CLAUDE.md — who's who and what you already know"
-echo "  2. frame.md — deadline, what was sold, assumptions"
-echo "  3. run  claude  in this folder"
+echo "  2. frame.md — deadline, who owns scope, what was sold, assumptions"
+echo "  3. run  claude  in this folder and say \"let's start\""
+case " $PACK_LIST " in
+  *" figma "*) echo "  4. figma.md is made on the first drawing task: have the file link and reference screens ready" ;;
+esac
 echo ""
-echo "Then just talk: \"here's the transcript\", \"we decided...\", \"that's it for today\"."
+echo "Then just talk: \"here's the transcript\", \"we decided...\", \"sent it to the client\", \"that's it for today\"."
 echo "Commits are yours."
 echo ""

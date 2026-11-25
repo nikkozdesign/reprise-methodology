@@ -25,6 +25,8 @@ If something was discarded along with the decision, add a separate line:
 
     - REJECTED: <what> | <reason>
 
+One line each, in the person's words, plain text: no emoji, warning signs or labels of your own.
+The reasoning goes into a working document (map.md lists them); the log line can name it.
 Don't invent the reason. If nobody gave one, ask a single question.
 
 If the decision overturns an earlier one, append `→ replaced <date>: <short>` to the old line.
@@ -33,3 +35,5 @@ propose a line for "What we know".
 
 On a conflict, ask whether it's a deliberate departure or something forgotten. Append the answer
 to the line: a deliberate departure should read as deliberate.
+
+When you carry the decision out, the work goes into changes.md, one line per change, pointing back to this entry.
